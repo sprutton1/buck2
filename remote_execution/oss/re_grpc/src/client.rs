@@ -232,6 +232,8 @@ pub struct RERuntimeOpts {
     max_concurrent_uploads_per_action: Option<usize>,
     /// Time that digests are assumed to live in CAS after being touched.
     cas_ttl_secs: i64,
+    /// Time that action results are assumed to live in action cache after being touched.
+    action_ttl_secs: i64,
 }
 
 struct InstanceName(Option<String>);
@@ -372,6 +374,7 @@ impl REClientBuilder {
                 // NOTE: This is an arbitrary number because RBE does not return information
                 // on the TTL of the remote blob.
                 cas_ttl_secs: opts.cas_ttl_secs.unwrap_or(60),
+                action_ttl_secs: opts.action_ttl_secs.unwrap_or(0),
             },
             grpc_clients,
             capabilities,
@@ -646,7 +649,7 @@ impl REClient {
 
         Ok(ActionResultResponse {
             action_result: convert_action_result(res.into_inner())?,
-            ttl: 0,
+            ttl: self.runtime_opts.action_ttl_secs,
         })
     }
 
@@ -672,7 +675,7 @@ impl REClient {
 
         Ok(WriteActionResultResponse {
             actual_action_result: convert_action_result(res.into_inner())?,
-            ttl_seconds: 0,
+            ttl_seconds: self.runtime_opts.action_ttl_secs,
         })
     }
 
@@ -705,7 +708,8 @@ impl REClient {
             .await?
             .into_inner();
 
-        let stream = futures::stream::try_unfold(stream, move |mut stream| async {
+        let action_ttl_secs = self.runtime_opts.action_ttl_secs;
+        let stream = futures::stream::try_unfold(stream, move |mut stream| async move {
             let msg = match stream.try_next().await.context("RE channel error")? {
                 Some(msg) => msg,
                 None => return Ok(None),
@@ -739,7 +743,7 @@ impl REClient {
                         let execute_response = ExecuteResponse {
                             action_result,
                             action_result_digest: TDigest::default(),
-                            action_result_ttl: 0,
+                            action_result_ttl: action_ttl_secs,
                             status: TStatus {
                                 code: TCode::OK,
                                 message: execute_response_grpc.message,
